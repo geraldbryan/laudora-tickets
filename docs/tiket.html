@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E-tiket · Laudora 2027</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500;1,600&family=Jost:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+ <header class="top"><a class="mark" href="./">Laudora</a><nav><a href="./#tiket">Pesan tiket</a></nav></header>
+ <main class="tpage">
+  <article class="tcard">
+   <div class="thead">
+    <p class="k" id="e-org">Paduan Suara OMK St. Laurensius Deo Gratias</p>
+    <h1 id="e-name">Laudora</h1>
+    <p id="e-theme">Called · The Journey to Holiness</p>
+    <div class="meta" id="e-meta"></div>
+   </div>
+   <div class="tbody" id="body"><p class="center" style="color:var(--mut)">Memuat pesanan…</p></div>
+  </article>
+ </main>
+</div>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+(function () {
+  var q = L.q, esc = L.esc, rp = L.rp;
+  var p = new URLSearchParams(location.search), code = (p.get('c') || '').toUpperCase(), token = p.get('t') || '';
+  var polls = 0, timer = null;
+
+  L.apiGet({ action: 'config' }).then(function (c) {
+    var e = c.event;
+    q('#e-org').textContent = e.organizer || '';
+    q('#e-name').textContent = (e.name || 'Laudora');
+    q('#e-theme').textContent = [e.title && e.title.charAt(0) + e.title.slice(1).toLowerCase(), e.subtitle].filter(Boolean).join(' · ');
+    q('#e-meta').innerHTML = esc(L.dateLong(e.date)) + ' · ' + esc(e.time) + '<br>' + esc(e.venue);
+  }).catch(function () {});
+
+  function show(o) {
+    var b = q('#body'), rows = o.items.map(function (i) { return '<li><span>' + esc(i.name) + '</span><span>' + esc(i.qty) + ' orang</span></li>'; }).join('');
+    var head = '<span class="status s-' + esc(o.status) + '">' + esc(o.statusLabel) + '</span>';
+    if (o.status === 'LUNAS') {
+      var img = '';
+      try { var qr = qrcode(0, 'M'); qr.addData(o.qr); qr.make(); img = '<div class="qr"><img alt="QR tiket ' + esc(o.code) + '" src="' + qr.createDataURL(8, 2) + '"></div>'; } catch (e) { }
+      b.innerHTML = head + img + '<div class="code">' + esc(o.code) + '</div><small>Tunjukkan QR atau kode ini di pintu masuk</small>' +
+        '<ul class="rows"><li><span>Atas nama</span><span>' + esc(o.name) + '</span></li>' + rows +
+        '<li><span>Tempat duduk</span><span>Bebas sesuai area kategori</span></li>' +
+        (o.checkedIn ? '<li><span>Sudah masuk</span><span>' + o.checkedIn + ' dari ' + o.qty + '</span></li>' : '') +
+        '<li><span>Total</span><span>' + esc(rp(o.total)) + '</span></li></ul>' +
+        '<p class="fine center">' + (o.emailed ? 'E-tiket juga sudah dikirim ke ' + esc(o.email) + '.' : 'E-tiket sedang dikirim ke ' + esc(o.email) + '.') + ' Satu QR berlaku untuk seluruh orang dalam pesanan ini.</p>';
+    } else if (o.status === 'MENUNGGU') {
+      b.innerHTML = head + '<h2 style="font-size:34px;margin:18px 0 6px;font-style:italic">Menunggu pembayaran</h2>' +
+        '<p style="color:var(--mut);margin:0">Selesaikan pembayaran' + (o.payBy ? ' sebelum <b>' + esc(L.when(o.payBy)) + '</b>' : '') + '. Halaman ini akan berubah otomatis setelah pembayaran diterima.</p>' +
+        '<div class="code" style="margin-top:22px">' + esc(o.code) + '</div><small>Kode pesanan</small>' +
+        '<ul class="rows">' + rows + '<li><span>Total</span><span>' + esc(rp(o.total)) + '</span></li></ul>' +
+        '<div class="acts">' + (o.payUrl ? '<a class="btn" href="' + esc(o.payUrl) + '">Lanjutkan pembayaran</a>' : '') + '<button class="btn line" type="button" id="chk">Cek status</button></div>';
+      var c = q('#chk'); if (c) c.onclick = function () { c.disabled = true; c.textContent = 'Mengecek…'; check(true); };
+    } else {
+      b.innerHTML = head + '<h2 style="font-size:34px;margin:18px 0 6px;font-style:italic">' + (o.status === 'KEDALUWARSA' ? 'Waktu pembayaran habis' : 'Pesanan tidak aktif') + '</h2>' +
+        '<p style="color:var(--mut);margin:0 0 18px">Tiket pada pesanan ' + esc(o.code) + ' sudah dilepas. Kamu bisa memesan lagi jika masih tersedia.</p><a class="btn" href="./#tiket">Pesan lagi</a>';
+    }
+  }
+  function err(m) { q('#body').innerHTML = '<p class="msg bad">' + esc(m) + '</p><a class="btn line" href="./">Kembali</a>'; }
+
+  function check(manual) {
+    clearTimeout(timer);
+    L.apiPost({ action: 'verify', code: code, token: token }).then(function (o) {
+      show(o);
+      if (o.status === 'MENUNGGU' && polls++ < 40) timer = setTimeout(check, polls < 12 ? 5000 : 15000);
+    }).catch(function (e) { if (manual || !polls) err(e.message); });
+  }
+  if (!code || !token) err('Tautan e-tiket tidak lengkap. Buka lagi tautan dari email kamu.');
+  else L.apiGet({ action: 'order', code: code, token: token }).then(function (o) { show(o); if (o.status === 'MENUNGGU') check(); }).catch(function (e) { err(e.message); });
+})();
+</script>
+</body>
+</html>

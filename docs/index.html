@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laudora 2027 · Tiket</title>
+<meta name="description" content="Tiket konser Laudora 2027, CALLED: The Journey to Holiness, oleh Paduan Suara OMK St. Laurensius Deo Gratias.">
+<meta property="og:title" content="Laudora 2027 · CALLED: The Journey to Holiness">
+<meta property="og:description" content="The same light. Different paths. One call. Pesan tiket konser Deo Gratias Choir.">
+<meta name="theme-color" content="#ffffff">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500;1,600&family=Jost:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section class="hero">
+ <div class="art" aria-hidden="true"><svg id="art"></svg></div>
+ <div class="wrap">
+  <header class="top"><a class="mark" href="./">Laudora</a><nav><a href="#tiket">Tiket</a></nav></header>
+  <div class="hero-in">
+   <p class="kicker" id="h-org">Paduan Suara OMK St. Laurensius Deo Gratias</p>
+   <h1 id="h-name">Laudora</h1>
+   <p class="theme"><span id="h-title">Called</span><em id="h-sub">The Journey to Holiness</em></p>
+   <p class="tag" id="h-tag">The same light. Different paths. One call.</p>
+   <div class="when">
+    <div><b id="h-date">Sabtu, 31 Juli 2027</b><span id="h-time">19.30 WIB</span></div>
+    <div><b id="h-venue">Gereja Santa Perawan Maria Benteng Gading</b><span>Tempat duduk bebas</span></div>
+   </div>
+   <div class="cta"><a class="btn" href="#tiket">Pesan tiket</a></div>
+  </div>
+ </div>
+</section>
+
+<section class="tickets" id="tiket">
+ <div class="wrap">
+  <div class="sec-head">
+   <h2>Tiket</h2>
+   <p>Pilih kategori dan jumlah tiket. Tempat duduk bebas di dalam area kategori, jadi datanglah lebih awal.</p>
+  </div>
+  <div id="notice"></div>
+  <div class="buy">
+   <div>
+    <div class="cats" id="cats"><div class="skel"></div><div class="skel"></div></div>
+    <p class="capnote" id="capnote"></p>
+   </div>
+   <form class="panel" id="form" novalidate>
+    <h3>Pesanan kamu</h3>
+    <ul class="lines" id="lines"></ul>
+    <p class="empty" id="empty">Belum ada tiket dipilih.</p>
+    <div class="total"><span>Total</span><b id="total">Rp&nbsp;0</b></div>
+    <label class="field"><span>Nama lengkap</span><input id="f-name" autocomplete="name" maxlength="80" required></label>
+    <label class="field"><span>Email (e-tiket dikirim ke sini)</span><input id="f-email" type="email" autocomplete="email" maxlength="120" required></label>
+    <label class="field"><span>Nomor WhatsApp</span><input id="f-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="0812 3456 7890" required></label>
+    <div id="ferr"></div>
+    <button class="btn wide" id="pay" type="submit" disabled>Lanjut ke pembayaran</button>
+    <p class="fine" id="fine">Bayar dengan QRIS, transfer bank (virtual account) atau kartu kredit. E-tiket dengan QR dikirim ke email setelah pembayaran berhasil.</p>
+   </form>
+  </div>
+ </div>
+</section>
+
+<footer><div class="wrap"><span class="mark">Laudora</span><span id="contact"></span></div></footer>
+
+<div class="mbar" id="mbar" hidden><div><b id="m-total">Rp&nbsp;0</b><span id="m-count"></span></div><a class="btn sm" href="#form">Lanjut</a></div>
+
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+(function () {
+  var q = L.q, esc = L.esc, rp = L.rp;
+  var cfg = null, qty = {}, busy = false;
+  L.drawWindows(q('#art'));
+
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch (e) { return ''; } }
+  q('#f-name').value = store('ld-name'); q('#f-email').value = store('ld-email'); q('#f-phone').value = store('ld-phone');
+
+  function notice(html, kind) { q('#notice').innerHTML = html ? '<p class="msg ' + (kind || 'warn') + '">' + html + '</p>' : ''; }
+  function ferr(t) { q('#ferr').innerHTML = t ? '<p class="msg bad">' + esc(t) + '</p>' : ''; }
+
+  function renderEvent() {
+    var e = cfg.event;
+    q('#h-org').textContent = e.organizer || '';
+    q('#h-name').textContent = (e.name || 'Laudora').replace(/\s*\d{4}$/, '');
+    q('#h-title').textContent = e.title ? e.title.charAt(0) + e.title.slice(1).toLowerCase() : '';
+    q('#h-sub').textContent = e.subtitle || '';
+    q('#h-tag').textContent = e.tagline || '';
+    q('#h-date').textContent = L.dateLong(e.date);
+    q('#h-time').textContent = e.time || '';
+    q('#h-venue').textContent = e.venue || '';
+    q('#contact').textContent = e.whatsapp ? 'Pertanyaan: WhatsApp +' + e.whatsapp : '';
+    document.title = (e.name || 'Laudora') + ' · Tiket';
+  }
+
+  function totalQty() { var n = 0; for (var k in qty) n += qty[k]; return n; }
+  function render() {
+    var open = cfg.salesOpen, max = cfg.maxPerOrder, tq = totalQty();
+    if (!cfg.categories.length) { q('#cats').innerHTML = '<p class="msg warn">Kategori tiket sedang disiapkan panitia.</p>'; }
+    else q('#cats').innerHTML = cfg.categories.map(function (c, i) {
+      var n = qty[c.id] || 0, av = c.available;
+      var left = !av ? 'Habis' : (c.quota !== null ? 'Tersisa ' + av.toLocaleString('id-ID') + ' tiket' : (av < 60 ? 'Tersisa ' + av + ' tiket' : 'Tersedia'));
+      return '<article class="cat ' + (i === 0 ? 'gold' : 'silver') + (av ? '' : ' out') + '">' +
+        '<h3>' + esc(c.name) + '</h3><div class="price">' + esc(rp(c.price)) + '</div>' +
+        (c.perks ? '<p class="perks">' + esc(c.perks) + '</p>' : '') +
+        '<div class="foot"><span class="left">' + esc(left) + '</span>' +
+        '<div class="step" role="group" aria-label="Jumlah tiket ' + esc(c.name) + '">' +
+        '<button type="button" data-d="-1" data-id="' + esc(c.id) + '" aria-label="Kurangi" ' + (n && open ? '' : 'disabled') + '>−</button>' +
+        '<output aria-live="polite">' + n + '</output>' +
+        '<button type="button" data-d="1" data-id="' + esc(c.id) + '" aria-label="Tambah" ' + (open && n < av && tq < max ? '' : 'disabled') + '>+</button>' +
+        '</div></div></article>';
+    }).join('');
+    var lines = cfg.categories.filter(function (c) { return qty[c.id] > 0; });
+    var total = lines.reduce(function (a, c) { return a + qty[c.id] * c.price; }, 0);
+    q('#lines').innerHTML = lines.map(function (c) { return '<li><span>' + qty[c.id] + ' × ' + esc(c.name) + '</span><span>' + esc(rp(qty[c.id] * c.price)) + '</span></li>'; }).join('');
+    q('#empty').hidden = !!lines.length;
+    q('#total').textContent = rp(total);
+    q('#pay').disabled = !tq || !open || busy || !cfg.payment.ready && total > 0;
+    q('#mbar').hidden = !tq;
+    q('#m-total').textContent = rp(total);
+    q('#m-count').textContent = tq + ' tiket';
+    q('#capnote').textContent = tq >= max ? 'Maksimal ' + max + ' tiket per pesanan.' : (cfg.capacityLeft < 100 && cfg.capacityLeft > 0 ? 'Tersisa ' + cfg.capacityLeft + ' kursi untuk seluruh kategori.' : '');
+    q('#fine').textContent = 'Bayar dengan QRIS, transfer bank (virtual account) atau kartu kredit dalam ' + cfg.holdMinutes + ' menit. E-tiket dengan QR dikirim ke email setelah pembayaran berhasil.';
+  }
+
+  q('#cats').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-id]'); if (!b) return;
+    var id = b.dataset.id; qty[id] = Math.max(0, (qty[id] || 0) + Number(b.dataset.d)); render();
+  });
+
+  function loadSnap() {
+    return new Promise(function (res, rej) {
+      if (window.snap) return res();
+      var s = document.createElement('script');
+      s.src = cfg.payment.snapUrl; s.setAttribute('data-client-key', cfg.payment.clientKey);
+      s.onload = function () { res(); }; s.onerror = function () { rej(new Error('Halaman pembayaran tidak bisa dimuat.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  q('#form').addEventListener('submit', function (e) {
+    e.preventDefault(); if (busy) return;
+    var name = q('#f-name').value.trim(), email = q('#f-email').value.trim(), phone = q('#f-phone').value.trim();
+    if (name.length < 2) return ferr('Isi nama lengkap.'), q('#f-name').focus();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return ferr('Periksa lagi alamat email kamu. E-tiket dikirim ke sini.'), q('#f-email').focus();
+    if (phone.replace(/\D/g, '').length < 8) return ferr('Isi nomor WhatsApp yang bisa dihubungi.'), q('#f-phone').focus();
+    ferr(''); store('ld-name', name); store('ld-email', email); store('ld-phone', phone);
+    var items = {}; for (var k in qty) if (qty[k] > 0) items[k] = qty[k];
+    busy = true; var btn = q('#pay'); btn.disabled = true; btn.textContent = 'Menyiapkan pembayaran…';
+    var snapReady = cfg.payment.ready ? loadSnap().catch(function () {}) : Promise.resolve();
+    L.apiPost({ action: 'create', name: name, email: email, phone: phone, items: items }).then(function (r) {
+      var ticketUrl = 'tiket.html?c=' + encodeURIComponent(r.code) + '&t=' + encodeURIComponent(r.token);
+      store('ld-last', ticketUrl);
+      if (r.free) { location.href = ticketUrl; return; }
+      return snapReady.then(function () {
+        if (!window.snap) { location.href = r.redirectUrl; return; }
+        window.snap.pay(r.snapToken, {
+          onSuccess: function () { location.href = ticketUrl; },
+          onPending: function () { location.href = ticketUrl; },
+          onError: function () { ferr('Pembayaran gagal. Kamu bisa mencoba lagi.'); reset(); },
+          onClose: function () { location.href = ticketUrl; }
+        });
+      });
+    }).catch(function (err) { ferr(err.message); reset(); refresh(); });
+    function reset() { busy = false; btn.textContent = 'Lanjut ke pembayaran'; render(); }
+  });
+
+  function refresh() {
+    return L.apiGet({ action: 'config' }).then(function (c) {
+      cfg = c;
+      cfg.categories.forEach(function (x) { if ((qty[x.id] || 0) > x.available) qty[x.id] = x.available; });
+      renderEvent(); render();
+      if (!cfg.salesOpen) notice('Penjualan tiket belum dibuka. Silakan kembali lagi nanti.');
+      else if (!cfg.payment.ready) notice('Pembayaran online sedang disiapkan panitia.');
+      else if (cfg.payment.sandbox) notice('Mode uji coba: pembayaran memakai sandbox Midtrans, tidak ada uang sungguhan yang ditarik.');
+      else notice('');
+      var last = store('ld-last');
+      if (last && !q('#lastlink')) q('.sec-head p').insertAdjacentHTML('beforeend', ' <a id="lastlink" href="' + esc(last) + '">Lihat pesanan terakhir kamu</a>.');
+    }).catch(function (err) {
+      if (!cfg) { q('#cats').innerHTML = ''; notice(esc(err.message) + ' <button class="link" type="button" id="retry">Muat ulang</button>', 'bad'); var r = q('#retry'); if (r) r.onclick = function () { notice(''); refresh(); }; }
+    });
+  }
+  refresh();
+  setInterval(function () { if (!busy && document.visibilityState === 'visible') refresh(); }, 60000);
+})();
+</script>
+</body>
+</html>

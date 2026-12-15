@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check-in · Laudora 2027</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500;1,600&family=Jost:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+ <header class="top"><span class="mark">Laudora</span><nav><button class="link" type="button" id="lock" hidden>Kunci</button></nav></header>
+ <main class="ci">
+  <section id="gate">
+   <h1>Check-in</h1>
+   <p style="color:var(--mut);margin:0 0 20px">Khusus panitia di pintu masuk. Masukkan PIN dari tab Pengaturan di Google Sheet.</p>
+   <form id="pinf" class="row"><label class="field"><span>PIN</span><input id="pin" inputmode="numeric" autocomplete="off" maxlength="12"></label><button class="btn" style="align-self:end">Masuk</button></form>
+  </section>
+  <section id="app" hidden>
+   <h1>Check-in</h1>
+   <div id="reader"></div>
+   <div class="acts" style="margin-top:0"><button class="btn line sm" type="button" id="cam">Nyalakan kamera</button></div>
+   <form id="codef" class="row" style="margin-top:18px"><label class="field"><span>Atau ketik kode tiket</span><input id="code" autocomplete="off" autocapitalize="characters" maxlength="40" placeholder="Contoh K7Q2MX"></label><button class="btn" style="align-self:end">Cek</button></form>
+   <div id="res"></div>
+  </section>
+ </main>
+</div>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+(function () {
+  var q = L.q, esc = L.esc, pin = '', scanner = null, lastScan = '', lastAt = 0;
+  try { pin = sessionStorage.getItem('ld-pin') || ''; } catch (e) { }
+
+  function open() { q('#gate').hidden = true; q('#app').hidden = false; q('#lock').hidden = false; }
+  if (pin) open();
+  q('#pinf').addEventListener('submit', function (e) {
+    e.preventDefault(); pin = q('#pin').value.trim();
+    L.apiPost({ action: 'checkin', pin: pin, code: 'XXXX' }).then(function () { }, function (err) {
+      if (/PIN/i.test(err.message)) { q('#pin').value = ''; alertGate('PIN salah.'); return; }
+      try { sessionStorage.setItem('ld-pin', pin); } catch (x) { }
+      open();
+    });
+  });
+  function alertGate(t) { var m = q('#gate .msg'); if (!m) { q('#gate').insertAdjacentHTML('beforeend', '<p class="msg bad"></p>'); m = q('#gate .msg'); } m.textContent = t; }
+  q('#lock').onclick = function () { try { sessionStorage.removeItem('ld-pin'); } catch (e) { } location.reload(); };
+
+  function result(o, note) {
+    var paid = o.status === 'LUNAS', left = o.qty - o.checkedIn;
+    var cls = paid && left > 0 ? 'good' : 'badr';
+    q('#res').innerHTML = '<div class="res ' + cls + '">' +
+      (note ? '<p class="msg ok">' + esc(note) + '</p>' : '') +
+      '<span class="status s-' + esc(o.status) + '">' + esc(o.statusLabel) + '</span>' +
+      '<h2 style="margin-top:12px">' + esc(o.name) + '</h2>' +
+      '<p style="color:var(--mut);margin:4px 0 14px">' + esc(o.code) + ' · ' + esc(o.items.map(function (i) { return i.qty + ' ' + i.name; }).join(', ')) + '</p>' +
+      '<div class="big">' + o.checkedIn + ' / ' + o.qty + '</div><p style="color:var(--mut);margin:4px 0 0">sudah masuk</p>' +
+      (!paid ? '<p class="msg bad" style="margin-top:14px">Tiket belum lunas. Jangan izinkan masuk; arahkan ke meja panitia.</p>' : left <= 0 ? '<p class="msg warn" style="margin-top:14px">Semua orang di pesanan ini sudah masuk.</p>' : '') +
+      '<div class="acts">' +
+      (paid && left > 0 ? '<button class="btn" data-admit="1">Masuk 1 orang</button>' + (left > 1 ? '<button class="btn line" data-admit="' + left + '">Masuk semua (' + left + ')</button>' : '') : '') +
+      (o.checkedIn ? '<button class="link" data-admit="-1">Reset</button>' : '') +
+      '</div></div>';
+    q('#res').dataset.code = o.code;
+  }
+  function err(t) { q('#res').innerHTML = '<div class="res badr"><p class="msg bad" style="margin:0">' + esc(t) + '</p></div>'; }
+
+  function lookup(code, admit) {
+    q('#res').innerHTML = '<p style="color:var(--mut)">Mengecek…</p>';
+    return L.apiPost({ action: 'checkin', pin: pin, code: code, admit: admit || 0 }).then(function (o) {
+      result(o, admit > 0 ? admit + ' orang dicatat masuk.' : admit < 0 ? 'Check-in direset.' : '');
+    }).catch(function (e) { if (/PIN/i.test(e.message)) { q('#lock').click(); return; } err(e.message); });
+  }
+  q('#codef').addEventListener('submit', function (e) { e.preventDefault(); var c = q('#code').value.trim(); if (c) lookup(c); });
+  q('#res').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-admit]'); if (!b) return;
+    var n = Number(b.dataset.admit);
+    if (n < 0 && b.textContent !== 'Yakin reset?') { b.textContent = 'Yakin reset?'; return; }
+    lookup(q('#res').dataset.code, n);
+  });
+
+  q('#cam').onclick = function () {
+    if (!window.Html5Qrcode) { err('Pemindai tidak bisa dimuat. Ketik kodenya saja.'); return; }
+    if (scanner) { scanner.stop().then(function () { scanner = null; q('#cam').textContent = 'Nyalakan kamera'; }); return; }
+    scanner = new Html5Qrcode('reader');
+    scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, function (text) {
+      if (text === lastScan && Date.now() - lastAt < 4000) return;
+      lastScan = text; lastAt = Date.now(); lookup(text);
+    }).then(function () { q('#cam').textContent = 'Matikan kamera'; }).catch(function () { scanner = null; err('Kamera tidak bisa dibuka. Izinkan akses kamera atau ketik kodenya.'); });
+  };
+})();
+</script>
+</body>
+</html>
