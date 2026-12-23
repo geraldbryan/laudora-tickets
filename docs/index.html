@@ -54,7 +54,7 @@
     <label class="field"><span>Nomor WhatsApp</span><input id="f-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="0812 3456 7890" required></label>
     <div id="ferr"></div>
     <button class="btn wide" id="pay" type="submit" disabled>Lanjut ke pembayaran</button>
-    <p class="fine" id="fine">Bayar dengan QRIS, transfer bank (virtual account) atau kartu kredit. E-tiket dengan QR dikirim ke email setelah pembayaran berhasil.</p>
+    <p class="fine" id="fine">Bayar dengan QRIS dari e-wallet atau mobile banking. E-tiket dengan QR dikirim ke email setelah pembayaran berhasil.</p>
    </form>
   </div>
  </div>
@@ -119,7 +119,7 @@
     q('#m-total').textContent = rp(total);
     q('#m-count').textContent = tq + ' tiket';
     q('#capnote').textContent = tq >= max ? 'Maksimal ' + max + ' tiket per pesanan.' : (cfg.capacityLeft < 100 && cfg.capacityLeft > 0 ? 'Tersisa ' + cfg.capacityLeft + ' kursi untuk seluruh kategori.' : '');
-    q('#fine').textContent = 'Bayar dengan QRIS, transfer bank (virtual account) atau kartu kredit dalam ' + cfg.holdMinutes + ' menit. E-tiket dengan QR dikirim ke email setelah pembayaran berhasil.';
+    q('#fine').textContent = (cfg.payment.provider === 'midtrans' ? 'Bayar dengan QRIS, transfer bank (virtual account) atau kartu kredit dalam ' : 'Bayar dengan QRIS dari e-wallet atau mobile banking dalam ') + cfg.holdMinutes + ' menit. E-tiket dengan QR dikirim ke email setelah pembayaran berhasil.';
   }
 
   q('#cats').addEventListener('click', function (e) {
@@ -146,11 +146,11 @@
     ferr(''); store('ld-name', name); store('ld-email', email); store('ld-phone', phone);
     var items = {}; for (var k in qty) if (qty[k] > 0) items[k] = qty[k];
     busy = true; var btn = q('#pay'); btn.disabled = true; btn.textContent = 'Menyiapkan pembayaran…';
-    var snapReady = cfg.payment.ready ? loadSnap().catch(function () {}) : Promise.resolve();
+    var snapReady = cfg.payment.ready && cfg.payment.provider === 'midtrans' ? loadSnap().catch(function () {}) : Promise.resolve();
     L.apiPost({ action: 'create', name: name, email: email, phone: phone, items: items }).then(function (r) {
       var ticketUrl = 'tiket.html?c=' + encodeURIComponent(r.code) + '&t=' + encodeURIComponent(r.token);
       store('ld-last', ticketUrl);
-      if (r.free) { location.href = ticketUrl; return; }
+      if (r.free || r.qris) { location.href = ticketUrl; return; }
       return snapReady.then(function () {
         if (!window.snap) { location.href = r.redirectUrl; return; }
         window.snap.pay(r.snapToken, {

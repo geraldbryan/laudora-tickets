@@ -42,6 +42,18 @@
     q('#e-meta').innerHTML = esc(L.dateLong(e.date)) + ' · ' + esc(e.time) + '<br>' + esc(e.venue);
   }).catch(function () {});
 
+  // PNG, because payment apps often refuse the library's GIF when it is uploaded from the gallery.
+  function qrisPng(text) {
+    try {
+      var qr = qrcode(0, 'M'); qr.addData(text); qr.make();
+      var n = qr.getModuleCount(), s = 10, m = 4, c = document.createElement('canvas'), x = c.getContext('2d');
+      c.width = c.height = (n + m * 2) * s;
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
+      for (var r = 0; r < n; r++) for (var k = 0; k < n; k++) if (qr.isDark(r, k)) x.fillRect((k + m) * s, (r + m) * s, s, s);
+      return c.toDataURL('image/png');
+    } catch (e) { return ''; }
+  }
+
   function show(o) {
     var b = q('#body'), rows = o.items.map(function (i) { return '<li><span>' + esc(i.name) + '</span><span>' + esc(i.qty) + ' orang</span></li>'; }).join('');
     var head = '<span class="status s-' + esc(o.status) + '">' + esc(o.statusLabel) + '</span>';
@@ -55,11 +67,13 @@
         '<li><span>Total</span><span>' + esc(rp(o.total)) + '</span></li></ul>' +
         '<p class="fine center">' + (o.emailed ? 'E-tiket juga sudah dikirim ke ' + esc(o.email) + '.' : 'E-tiket sedang dikirim ke ' + esc(o.email) + '.') + ' Satu QR berlaku untuk seluruh orang dalam pesanan ini.</p>';
     } else if (o.status === 'MENUNGGU') {
+      var pay = o.qris ? qrisPng(o.qris) : '';
       b.innerHTML = head + '<h2 style="font-size:34px;margin:18px 0 6px;font-style:italic">Menunggu pembayaran</h2>' +
         '<p style="color:var(--mut);margin:0">Selesaikan pembayaran' + (o.payBy ? ' sebelum <b>' + esc(L.when(o.payBy)) + '</b>' : '') + '. Halaman ini akan berubah otomatis setelah pembayaran diterima.</p>' +
+        (pay ? '<div class="qr"><img style="image-rendering:auto" alt="QRIS untuk pembayaran ' + esc(rp(o.total)) + '" src="' + pay + '"></div><p class="fine center">Scan dengan e-wallet atau mobile banking. Bayar dari HP ini? Simpan QR, lalu unggah dari galeri di aplikasi pembayaran.</p>' : '') +
         '<div class="code" style="margin-top:22px">' + esc(o.code) + '</div><small>Kode pesanan</small>' +
         '<ul class="rows">' + rows + '<li><span>Total</span><span>' + esc(rp(o.total)) + '</span></li></ul>' +
-        '<div class="acts">' + (o.payUrl ? '<a class="btn" href="' + esc(o.payUrl) + '">Lanjutkan pembayaran</a>' : '') + '<button class="btn line" type="button" id="chk">Cek status</button></div>';
+        '<div class="acts">' + (pay ? '<a class="btn" download="qris-' + esc(o.code) + '.png" href="' + pay + '">Simpan QR</a>' : '') + (o.payUrl ? '<a class="btn" href="' + esc(o.payUrl) + '">Lanjutkan pembayaran</a>' : '') + '<button class="btn line" type="button" id="chk">Cek status</button></div>';
       var c = q('#chk'); if (c) c.onclick = function () { c.disabled = true; c.textContent = 'Mengecek…'; check(true); };
     } else {
       b.innerHTML = head + '<h2 style="font-size:34px;margin:18px 0 6px;font-style:italic">' + (o.status === 'KEDALUWARSA' ? 'Waktu pembayaran habis' : 'Pesanan tidak aktif') + '</h2>' +
@@ -70,9 +84,9 @@
 
   function check(manual) {
     clearTimeout(timer);
-    L.apiPost({ action: 'verify', code: code, token: token }).then(function (o) {
+    L.apiPost({ action: 'verify', code: code, token: token, manual: manual === true }).then(function (o) {
       show(o);
-      if (o.status === 'MENUNGGU' && polls++ < 40) timer = setTimeout(check, polls < 12 ? 5000 : 15000);
+      if (o.status === 'MENUNGGU' && polls++ < 150) timer = setTimeout(check, polls < 12 ? 5000 : 15000);
     }).catch(function (e) { if (manual || !polls) err(e.message); });
   }
   if (!code || !token) err('Tautan e-tiket tidak lengkap. Buka lagi tautan dari email kamu.');

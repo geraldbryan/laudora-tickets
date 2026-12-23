@@ -3,10 +3,11 @@
  *
  * - Public web app API used by the static site (GitHub Pages).
  * - Orders, categories and settings live in the spreadsheet.
- * - Payments through Midtrans Snap; confirmation by notification + status API.
+ * - Payments through InterActive QRIS (default) or Midtrans Snap, chosen by payment_provider;
+ *   confirmation by notification + status API.
  * - Paid orders get an email ticket with a QR code (sent from the deploying account).
  *
- * Secrets: MIDTRANS_SERVER_KEY is kept in Script Properties (menu Laudora → Atur kunci Midtrans),
+ * Secrets: INTERACTIVE_APIKEY and MIDTRANS_SERVER_KEY are kept in Script Properties (menu Laudora),
  * never in the sheet or the repository.
  */
 
@@ -14,7 +15,8 @@ var SHEET = { settings: 'Pengaturan', cats: 'Kategori', orders: 'Pesanan' };
 
 var ORDER_COLS = ['Kode', 'Waktu pesan', 'Nama', 'Email', 'WhatsApp', 'Rincian', 'Jumlah', 'Total',
   'Status', 'Metode bayar', 'Waktu bayar', 'Email terkirim', 'Sudah masuk', 'Waktu masuk',
-  'Token', 'Midtrans order', 'Link bayar', 'Data tiket', 'Catatan'];
+  'Token', 'No. transaksi', 'Link bayar', 'Data tiket', 'Catatan',
+  'QRIS invoice', 'QRIS konten']; // only ever append: existing sheets rely on the order
 
 var ST = { PENDING: 'MENUNGGU', PAID: 'LUNAS', EXPIRED: 'KEDALUWARSA', CANCELLED: 'DIBATALKAN', FAILED: 'GAGAL' };
 
@@ -29,12 +31,14 @@ var DEFAULT_SETTINGS = [
   ['venue', 'Gereja Santa Perawan Maria Benteng Gading', 'Tempat'],
   ['capacity', 1000, 'Kapasitas total kursi'],
   ['max_per_order', 10, 'Maksimal tiket per pesanan'],
-  ['hold_minutes', 60, 'Batas waktu pembayaran (menit). Tiket yang belum dibayar dilepas setelah ini.'],
+  ['hold_minutes', 60, 'Batas waktu pembayaran (menit), khusus Midtrans. InterActive QRIS selalu 30 menit.'],
   ['sales_open', false, 'TRUE = penjualan dibuka untuk umum'],
   ['checkin_pin', '', 'PIN untuk halaman check-in di pintu masuk'],
   ['contact_whatsapp', '', 'Nomor WhatsApp panitia, format 62812xxxx'],
   ['email_from_name', 'Laudora 2027 · Deo Gratias', 'Nama pengirim email tiket'],
   ['site_url', '', 'Alamat situs tiket, contoh https://namaakun.github.io/laudora-tickets/'],
+  ['payment_provider', 'interactive', 'interactive (QRIS InterActive) atau midtrans'],
+  ['interactive_mid', '', 'mID merchant InterActive QRIS'],
   ['midtrans_env', 'sandbox', 'sandbox (uji coba) atau production'],
   ['midtrans_client_key', '', 'Client key Midtrans (boleh publik)'],
   ['enabled_payments', '', 'Kosongkan = semua metode aktif di dashboard Midtrans. Contoh: other_qris,bca_va,bni_va,bri_va,credit_card']
@@ -50,6 +54,7 @@ var DEFAULT_CATS = [
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Laudora')
     .addItem('Siapkan sheet', 'setup')
+    .addItem('Atur kunci InterActive QRIS', 'setQrisKeys')
     .addItem('Atur kunci Midtrans', 'setKeys')
     .addSeparator()
     .addItem('Sinkronkan pembayaran sekarang', 'reconcile')
@@ -95,7 +100,9 @@ function setup() {
     ot.getRange('H:H').setNumberFormat('#,##0');
     var rule = SpreadsheetApp.newDataValidation().requireValueInList([ST.PENDING, ST.PAID, ST.EXPIRED, ST.CANCELLED, ST.FAILED], true).build();
     ot.getRange(2, 9, 5000, 1).setDataValidation(rule);
-    ot.hideColumns(15, 5);
+    ot.hideColumns(15, ORDER_COLS.length - 14);
+  } else {
+    ot.getRange(1, 1, 1, ORDER_COLS.length).setValues([ORDER_COLS]); // adds columns introduced later
   }
   styleHeader(ot, ORDER_COLS.length);
 
@@ -108,7 +115,7 @@ function setup() {
   clearCache();
   try {
     SpreadsheetApp.getUi().alert('Laudora siap',
-      'Sheet sudah disiapkan.\n\nLangkah berikutnya:\n1. Menu Laudora → Atur kunci Midtrans.\n2. Isi site_url, contact_whatsapp dan cek harga di tab Kategori.\n3. Ubah sales_open menjadi TRUE saat penjualan dibuka.\n\nPIN check-in ada di tab Pengaturan.',
+      'Sheet sudah disiapkan.\n\nLangkah berikutnya:\n1. Menu Laudora → Atur kunci InterActive QRIS.\n2. Isi site_url, contact_whatsapp dan cek harga di tab Kategori.\n3. Ubah sales_open menjadi TRUE saat penjualan dibuka.\n\nPIN check-in ada di tab Pengaturan.',
       SpreadsheetApp.getUi().ButtonSet.OK);
   } catch (e) { /* run from editor */ }
 }
@@ -127,9 +134,24 @@ function setKeys() {
   var b = ui.prompt('Client key Midtrans', 'Tempel CLIENT KEY (dipakai di halaman pembayaran).', ui.ButtonSet.OK_CANCEL);
   if (b.getSelectedButton() === ui.Button.OK && b.getResponseText().trim()) setSetting('midtrans_client_key', b.getResponseText().trim());
   var env = /^SB-/.test(sk) ? 'sandbox' : (sk ? 'production' : null);
-  if (env) setSetting('midtrans_env', env);
+  if (env) { setSetting('midtrans_env', env); setSetting('payment_provider', 'midtrans'); }
   clearCache();
   ui.alert('Tersimpan', 'Kunci Midtrans tersimpan' + (env ? ' (mode ' + env + ')' : '') + '.\n\nJangan lupa atur Payment Notification URL di dashboard Midtrans ke URL web app ini.', ui.ButtonSet.OK);
+}
+
+function setQrisKeys() {
+  var ui = SpreadsheetApp.getUi(), props = PropertiesService.getScriptProperties();
+  var a = ui.prompt('APIKEY InterActive QRIS', 'Tempel APIKEY dari email aktivasi Open API InterActive. Disimpan aman di Script Properties, tidak di sheet.', ui.ButtonSet.OK_CANCEL);
+  if (a.getSelectedButton() !== ui.Button.OK) return;
+  if (a.getResponseText().trim()) props.setProperty('INTERACTIVE_APIKEY', a.getResponseText().trim());
+  var b = ui.prompt('mID InterActive QRIS', 'Isi mID (angka, bukan NMID yang diawali "ID").', ui.ButtonSet.OK_CANCEL);
+  if (b.getSelectedButton() !== ui.Button.OK) return;
+  var mid = b.getResponseText().trim();
+  if (mid && !/^\d+$/.test(mid)) { ui.alert('mID harus berupa angka. NMID (diawali "ID") tidak bisa dipakai di sini.'); return; }
+  if (mid) setSetting('interactive_mid', mid);
+  setSetting('payment_provider', 'interactive');
+  clearCache();
+  ui.alert('Tersimpan', 'Kunci InterActive QRIS tersimpan.\n\nMinta InterActive mengatur URL webhook ke URL web app ini (berakhiran /exec).', ui.ButtonSet.OK);
 }
 
 /* ------------------------------------------------------------------ web app */
@@ -148,9 +170,10 @@ function doPost(e) {
   try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (x) { return out({ error: 'Permintaan tidak valid.' }); }
   try {
     if (body.transaction_status && body.order_id) return out(handleNotification(body));
+    if (body.invoice && body.qris_status) return out(handleQrisWebhook(body));
     switch (body.action) {
       case 'create': return out(createOrder(body));
-      case 'verify': return out(verifyOrder(body.code, body.token));
+      case 'verify': return out(verifyOrder(body.code, body.token, body.manual === true));
       case 'checkin': return out(checkin(body));
       default: return out({ error: 'Aksi tidak dikenal.' });
     }
@@ -174,7 +197,9 @@ function settings() {
   sh.getDataRange().getValues().slice(1).forEach(function (r) { if (r[0]) s[String(r[0]).trim()] = r[1]; });
   s.capacity = num(s.capacity, 1000);
   s.max_per_order = num(s.max_per_order, 10);
-  s.hold_minutes = Math.max(15, num(s.hold_minutes, 60));
+  s.payment_provider = String(s.payment_provider || 'interactive').trim().toLowerCase() === 'midtrans' ? 'midtrans' : 'interactive';
+  s.interactive_mid = String(s.interactive_mid || '').trim();
+  s.hold_minutes = s.payment_provider === 'interactive' ? QRIS_MINUTES : Math.max(15, num(s.hold_minutes, 60));
   s.sales_open = s.sales_open === true || String(s.sales_open).toUpperCase() === 'TRUE';
   s.midtrans_env = String(s.midtrans_env || 'sandbox').trim().toLowerCase() === 'production' ? 'production' : 'sandbox';
   if (s.site_url && !/\/$/.test(s.site_url)) s.site_url += '/';
@@ -230,10 +255,10 @@ function findOrder(code) {
   if (!hit || hit.getRow() < 2) return null;
   return rowObj(sh.getRange(hit.getRow(), 1, 1, ORDER_COLS.length).getValues()[0], hit.getRow());
 }
-function findByMidtrans(orderId) {
+function findBy(column, value) {
   var sh = ordersSheet();
-  var c = col('Midtrans order');
-  var hit = sh.getRange(1, c, Math.max(1, sh.getLastRow()), 1).createTextFinder(String(orderId)).matchEntireCell(true).findNext();
+  var c = col(column);
+  var hit = sh.getRange(1, c, Math.max(1, sh.getLastRow()), 1).createTextFinder(String(value)).matchEntireCell(true).findNext();
   if (!hit || hit.getRow() < 2) return null;
   return rowObj(sh.getRange(hit.getRow(), 1, 1, ORDER_COLS.length).getValues()[0], hit.getRow());
 }
@@ -283,12 +308,18 @@ function publicConfig() {
     salesOpen: s.sales_open, maxPerOrder: s.max_per_order, holdMinutes: s.hold_minutes,
     capacityLeft: Math.max(0, s.capacity - u.all),
     categories: cats.map(function (c) { return { id: c.id, name: c.name, price: c.price, perks: c.perks, quota: c.quota, available: available(c, u, s) }; }),
-    payment: { ready: !!(PropertiesService.getScriptProperties().getProperty('MIDTRANS_SERVER_KEY') && s.midtrans_client_key),
+    payment: { provider: s.payment_provider, ready: paymentReady(s),
       clientKey: String(s.midtrans_client_key || ''), snapUrl: s.midtrans_env === 'production' ? 'https://app.midtrans.com/snap/snap.js' : 'https://app.sandbox.midtrans.com/snap/snap.js',
-      sandbox: s.midtrans_env !== 'production' }
+      sandbox: s.payment_provider === 'midtrans' && s.midtrans_env !== 'production' }
   };
   cache.put('config', JSON.stringify(cfg), 15);
   return cfg;
+}
+function paymentReady(s) {
+  var props = PropertiesService.getScriptProperties();
+  return s.payment_provider === 'interactive'
+    ? !!(props.getProperty('INTERACTIVE_APIKEY') && s.interactive_mid)
+    : !!(props.getProperty('MIDTRANS_SERVER_KEY') && s.midtrans_client_key);
 }
 function fmtIsoDate(v) {
   if (v instanceof Date) return Utilities.formatDate(v, 'Asia/Jakarta', 'yyyy-MM-dd');
@@ -317,7 +348,7 @@ function createOrder(b) {
   if (qty > s.max_per_order) fail('Maksimal ' + s.max_per_order + ' tiket per pesanan.');
 
   var serverKey = PropertiesService.getScriptProperties().getProperty('MIDTRANS_SERVER_KEY');
-  if (total > 0 && !serverKey) fail('Pembayaran belum disiapkan panitia. Coba lagi nanti.');
+  if (total > 0 && !paymentReady(s)) fail('Pembayaran belum disiapkan panitia. Coba lagi nanti.');
 
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) fail('Banyak yang sedang memesan. Coba lagi beberapa detik lagi.');
@@ -337,7 +368,7 @@ function createOrder(b) {
         case 'Kode': return code; case 'Waktu pesan': return new Date(); case 'Nama': return name;
         case 'Email': return email; case 'WhatsApp': return "'" + phone; case 'Rincian': return itemsLabel(items, cats);
         case 'Jumlah': return qty; case 'Total': return total; case 'Status': return ST.PENDING;
-        case 'Sudah masuk': return 0; case 'Token': return token; case 'Midtrans order': return midId;
+        case 'Sudah masuk': return 0; case 'Token': return token; case 'No. transaksi': return midId;
         case 'Data tiket': return JSON.stringify(items); default: return '';
       }
     });
@@ -353,6 +384,11 @@ function createOrder(b) {
   }
 
   try {
+    if (s.payment_provider === 'interactive') {
+      var inv = qrisCreate(s, midId, total);
+      setCells(rowNum, { 'QRIS invoice': "'" + inv.qris_invoiceid, 'QRIS konten': "'" + inv.qris_content });
+      return { code: code, token: token, qris: true };
+    }
     var snap = snapTransaction(s, serverKey, {
       transaction_details: { order_id: midId, gross_amount: total },
       item_details: Object.keys(items).map(function (k) { return { id: k, price: byId[k].price, quantity: items[k], name: (s.event_name + ' ' + byId[k].name).slice(0, 50) }; }),
@@ -375,6 +411,83 @@ function randomCode(n) {
   var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Math.random() + Date.now());
   for (var i = 0; i < n; i++) s += A[(bytes[i] + 256) % A.length];
   return s;
+}
+
+/* ------------------------------------------------------------------ InterActive QRIS (docs: https://qris.online/api-doc/) */
+
+var QRIS_API = 'https://qris.interactive.co.id/restapi/qris/';
+var QRIS_MINUTES = 30;       // fixed by InterActive
+var QRIS_GRACE_MINUTES = 3;  // wait this long after expiry before trusting "unpaid"
+var QRIS_GAP_SECONDS = 75;   // InterActive may block an APIKEY that checks one invoice too often (max 30x, 60 s apart)
+
+function qrisGet(file, params) {
+  var res;
+  // The APIKEY is part of the URL, and UrlFetchApp errors quote the URL: never pass them on.
+  try {
+    res = UrlFetchApp.fetch(QRIS_API + file + '?' + Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&'),
+      { method: 'get', muteHttpExceptions: true });
+  } catch (e) { throw new Error('InterActive tidak bisa dihubungi.'); }
+  try { return JSON.parse(res.getContentText()) || {}; } catch (e) { throw new Error('InterActive: jawaban tidak dikenal (HTTP ' + res.getResponseCode() + ').'); }
+}
+function qrisKey() { return PropertiesService.getScriptProperties().getProperty('INTERACTIVE_APIKEY'); }
+
+function qrisCreate(s, trxNumber, total) {
+  var r = qrisGet('show_qris.php', { 'do': 'create-invoice', apikey: qrisKey(), mID: s.interactive_mid,
+    cliTrxNumber: trxNumber, cliTrxAmount: Math.round(total), useTip: 'no' });
+  var d = r.data || {};
+  if (r.status !== 'success' || !d.qris_content || !d.qris_invoiceid) throw new Error('InterActive menolak permintaan. Periksa APIKEY, mID dan nominal.');
+  return d;
+}
+
+/** 'paid' data, false when InterActive says unpaid, null when the answer is unclear. */
+function qrisCheck(s, o) {
+  var t = o['Waktu pesan'].getTime(), day = function (ms) { return Utilities.formatDate(new Date(ms), 'Asia/Jakarta', 'yyyy-MM-dd'); };
+  // The API wants the payment date, which is the next day for orders placed just before midnight.
+  var dates = [day(t)], end = day(Math.min(Date.now(), t + (QRIS_MINUTES + 5) * 60000));
+  if (end !== dates[0]) dates.push(end);
+  var unpaid = 0;
+  for (var i = 0; i < dates.length; i++) {
+    var r = qrisGet('checkpaid_qris.php', { 'do': 'checkStatus', apikey: qrisKey(), mID: s.interactive_mid,
+      invid: o['QRIS invoice'], trxvalue: Math.round(num(o['Total'], 0)), trxdate: dates[i] });
+    var d = r.data || {};
+    if (r.status === 'success' && d.qris_status === 'paid') return d;
+    if (d.qris_status === 'unpaid') unpaid++;
+  }
+  return unpaid === dates.length ? false : null;
+}
+
+function qrisDue(o, gapSeconds) {
+  var last = Number(CacheService.getScriptCache().get('qris-' + o['QRIS invoice']) || 0);
+  return Date.now() - last >= gapSeconds * 1000;
+}
+
+/** Bring one QRIS order in line with InterActive. Call with the script lock held. */
+function syncQris(o, gapSeconds) {
+  var st = String(o['Status']).toUpperCase();
+  // A payment confirmed late must still produce a ticket, so expired orders are checked too.
+  if ((st !== ST.PENDING && st !== ST.EXPIRED) || !(o['Waktu pesan'] instanceof Date) || !qrisKey() || !qrisDue(o, gapSeconds)) return o;
+  CacheService.getScriptCache().put('qris-' + o['QRIS invoice'], String(Date.now()), 3600);
+  var paid = null;
+  try { paid = qrisCheck(settings(), o); } catch (e) { return o; }
+  if (paid) {
+    if (st === ST.EXPIRED) setCells(o.row, { 'Catatan': 'Pembayaran terkonfirmasi setelah pesanan kedaluwarsa. Cek kapasitas.' });
+    markPaid(o, 'QRIS' + (paid.qris_payment_methodby ? ' ' + paid.qris_payment_methodby : ''), new Date());
+  } else if (paid === false && st === ST.PENDING && Date.now() - o['Waktu pesan'].getTime() > (QRIS_MINUTES + QRIS_GRACE_MINUTES) * 60000) {
+    setCells(o.row, { 'Status': ST.EXPIRED }); clearCache();
+  } else return o;
+  return findOrder(o['Kode']);
+}
+
+/** The webhook is unsigned, so it only triggers a check against the status API. */
+function handleQrisWebhook(n) {
+  if (String(n.qris_status).toLowerCase() !== 'success' || !/^\d{1,20}$/.test(String(n.invoice))) return { ok: true };
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false };
+  try {
+    var o = findBy('QRIS invoice', n.invoice);
+    if (o) syncQris(o, 10);
+  } finally { lock.releaseLock(); }
+  return { ok: true };
 }
 
 /* ------------------------------------------------------------------ Midtrans */
@@ -401,8 +514,8 @@ function midtransStatus(midId) {
 
 /** Bring one order in line with Midtrans. Returns the fresh order. */
 function syncOrder(o) {
-  if (!o || String(o['Status']).toUpperCase() !== ST.PENDING || !o['Midtrans order']) return o;
-  var r = midtransStatus(o['Midtrans order']);
+  if (!o || String(o['Status']).toUpperCase() !== ST.PENDING || !o['No. transaksi']) return o;
+  var r = midtransStatus(o['No. transaksi']);
   if (!r || r.missing || !r.transaction_status) return o;
   var ts = r.transaction_status, fraud = r.fraud_status;
   if (Number(r.gross_amount) && Math.round(Number(r.gross_amount)) !== Math.round(num(o['Total'], 0))) {
@@ -425,7 +538,7 @@ function handleNotification(n) {
   var hex = raw.map(function (b) { var h = ((b + 256) % 256).toString(16); return h.length === 1 ? '0' + h : h; }).join('');
   if (hex !== String(n.signature_key)) return { ok: false, error: 'signature' };
   var lock = LockService.getScriptLock(); lock.tryLock(20000);
-  try { syncOrder(findByMidtrans(n.order_id)); } finally { try { lock.releaseLock(); } catch (e) { } }
+  try { syncOrder(findBy('No. transaksi', n.order_id)); } finally { try { lock.releaseLock(); } catch (e) { } }
   return { ok: true };
 }
 
@@ -450,8 +563,9 @@ function orderPublic(o, token, full) {
     items: Object.keys(o.items).map(function (k) { return { name: k === '_manual' ? 'Tiket' : (by[k] || k), qty: o.items[k] }; }),
     qty: qtyOf(o.items) || num(o['Jumlah'], 0), total: num(o['Total'], 0),
     checkedIn: Math.floor(num(o['Sudah masuk'], 0)),
+    qris: st === ST.PENDING && t && Date.now() < t + QRIS_MINUTES * 60000 ? String(o['QRIS konten'] || '') : '',
     payUrl: st === ST.PENDING ? (o['Link bayar'] || '') : '',
-    payBy: st === ST.PENDING && t ? new Date(t + s.hold_minutes * 60000).toISOString() : '',
+    payBy: st === ST.PENDING && t ? new Date(t + (o['QRIS invoice'] ? QRIS_MINUTES : s.hold_minutes) * 60000).toISOString() : '',
     emailed: !!o['Email terkirim'],
     qr: st === ST.PAID ? qrText(o) : ''
   };
@@ -459,13 +573,14 @@ function orderPublic(o, token, full) {
 function maskEmail(e) { e = String(e || ''); var i = e.indexOf('@'); return i > 1 ? e[0] + '•••' + e.slice(i - 1) : e; }
 function qrText(o) { return 'LAUDORA:' + o['Kode'] + ':' + o['Token']; }
 
-function verifyOrder(code, token) {
+function verifyOrder(code, token, manual) {
   var o = findOrder(code);
   if (!o || String(o['Token']) !== String(token || '')) fail('Pesanan tidak ditemukan.');
-  if (String(o['Status']).toUpperCase() === ST.PENDING) {
+  var gap = manual ? 20 : QRIS_GAP_SECONDS;
+  if (String(o['Status']).toUpperCase() === ST.PENDING && (!o['QRIS invoice'] || qrisDue(o, gap))) {
     var lock = LockService.getScriptLock();
     if (lock.tryLock(15000)) {
-      try { o = syncOrder(findOrder(code)); } finally { lock.releaseLock(); }
+      try { o = findOrder(code); o = o['QRIS invoice'] ? syncQris(o, gap) : syncOrder(o); } finally { lock.releaseLock(); }
     }
   }
   return orderPublic(o, token, false);
@@ -561,7 +676,12 @@ function reconcile() {
     readOrders().forEach(function (o) {
       var st = String(o['Status']).trim().toUpperCase();
       var t = o['Waktu pesan'] instanceof Date ? o['Waktu pesan'].getTime() : now;
-      if (st === ST.PENDING && o['Midtrans order']) {
+      if (st === ST.PENDING && o['QRIS invoice']) {
+        var q = syncQris(o, QRIS_GAP_SECONDS);
+        if (String(q['Status']).toUpperCase() === ST.PENDING && now - t > 3 * 3600000) {
+          setCells(o.row, { 'Status': ST.EXPIRED, 'Catatan': 'Status bayar tidak bisa dipastikan. Cek invoice ' + o['QRIS invoice'] + ' di dashboard InterActive.' }); clearCache();
+        }
+      } else if (st === ST.PENDING && o['No. transaksi']) {
         var fresh = syncOrder(o);
         if (fresh && String(fresh['Status']).toUpperCase() === ST.PENDING && now - t > holdMs + 30 * 60000) {
           setCells(o.row, { 'Status': ST.EXPIRED }); clearCache();
